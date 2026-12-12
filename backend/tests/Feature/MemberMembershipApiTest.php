@@ -19,6 +19,26 @@ class MemberMembershipApiTest extends TestCase
         $this->withToken(User::factory()->create()->createToken('test')->plainTextToken);
     }
 
+    public function test_member_list_marks_expiry_and_clears_it_after_renewal(): void
+    {
+        $member = Member::query()->create(['public_code' => 'M-RENEW', 'first_name' => 'Ana', 'last_name' => 'Test']);
+        $plan = MembershipPlan::query()->create(['name' => 'Monthly', 'duration_days' => 30, 'price' => '500.00']);
+        $this->getJson('/api/members')->assertOk()->assertJsonPath('data.0.needs_renewal', false)->assertJsonPath('data.0.has_membership', false);
+        $today = now('America/Mexico_City');
+        Membership::query()->create([
+            'member_id' => $member->id, 'membership_plan_id' => $plan->id,
+            'start_date' => $today->copy()->subDays(31)->toDateString(),
+            'end_date' => $today->copy()->subDay()->toDateString(), 'status' => 'active',
+        ]);
+        $this->getJson('/api/members')->assertOk()->assertJsonPath('data.0.needs_renewal', true)->assertJsonPath('data.0.has_membership', true);
+        Membership::query()->create([
+            'member_id' => $member->id, 'membership_plan_id' => $plan->id,
+            'start_date' => $today->copy()->subDays(30)->toDateString(),
+            'end_date' => $today->toDateString(), 'status' => 'active',
+        ]);
+        $this->getJson('/api/members')->assertOk()->assertJsonPath('data.0.needs_renewal', false);
+    }
+
     public function test_member_can_be_created_and_generated_codes_are_unique(): void
     {
         $first = $this->postJson('/api/members', [
@@ -32,6 +52,23 @@ class MemberMembershipApiTest extends TestCase
 
         $this->assertNotSame($first['public_code'], $second['public_code']);
         $this->assertNotSame($first['barcode_value'], $second['barcode_value']);
+        $this->assertMatchesRegularExpression('/^MBR[A-Z0-9]{10}$/', $first['barcode_value']);
+        $this->assertMatchesRegularExpression('/^MBR[A-Z0-9]{10}$/', $second['barcode_value']);
+    }
+
+    public function test_regenerated_barcode_uses_only_letters_and_numbers_without_hyphen(): void
+    {
+        $member = $this->postJson('/api/members', [
+            'first_name' => 'Carlos',
+            'last_name' => 'Ruiz',
+        ])->assertCreated()->json('data');
+
+        $regenerated = $this->postJson('/api/members/'.$member['id'].'/regenerate-barcode')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertNotSame($member['barcode_value'], $regenerated['barcode_value']);
+        $this->assertMatchesRegularExpression('/^MBR[A-Z0-9]{10}$/', $regenerated['barcode_value']);
     }
 
     public function test_barcode_and_public_code_must_be_unique(): void

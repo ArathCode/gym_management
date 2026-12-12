@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import axios from 'axios'
+import { Link } from 'react-router-dom'
 import { BadgeCheck, CircleAlert, ScanLine, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
+import { formatCalendarDate } from '../../utils/errors'
 
 type AccessResult = {
   access?: string
-  member?: { first_name?: string; last_name?: string; public_code?: string }
+  member?: { id?: number; first_name?: string; last_name?: string; public_code?: string }
   membership?: { status?: string; ends_at?: string }
   visit_id?: number
 }
@@ -29,14 +31,24 @@ export function AccessPage() {
   const [message, setMessage] = useState('Listo para escanear.')
   const inputRef = useRef<HTMLInputElement | null>(null)
   const pendingRef = useRef(false)
+  const autoSubmitTimer = useRef<ReturnType<typeof window.setTimeout> | null>(null)
 
-  useEffect(() => { inputRef.current?.focus() }, [])
+  useEffect(() => {
+    inputRef.current?.focus()
+    return () => {
+      if (autoSubmitTimer.current !== null) window.clearTimeout(autoSubmitTimer.current)
+    }
+  }, [])
 
   const submit = async (value: string) => {
+    if (autoSubmitTimer.current !== null) {
+      window.clearTimeout(autoSubmitTimer.current)
+      autoSubmitTimer.current = null
+    }
     const normalized = value.trim()
     if (!normalized || pendingRef.current) return
     pendingRef.current = true
-    setPending(true); setMessage('Validando acceso...')
+    setPending(true); setResult(null); setMessage('Validando acceso...')
     try {
       const response = await api.post<{ data: AccessResult; message?: string }>('/access/check-in', { barcode: normalized })
       setResult(response.data.data)
@@ -57,6 +69,15 @@ export function AccessPage() {
     }
   }
 
+  const captureBarcode = (value: string) => {
+    setBarcode(value)
+    if (autoSubmitTimer.current !== null) window.clearTimeout(autoSubmitTimer.current)
+    autoSubmitTimer.current = null
+    if (/^MBR-?[A-Z0-9]{10}$/.test(value.trim()) && !pendingRef.current) {
+      autoSubmitTimer.current = window.setTimeout(() => { void submit(value) }, 180)
+    }
+  }
+
   const onSubmit = (event: FormEvent) => { event.preventDefault(); void submit(barcode) }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') { event.preventDefault(); void submit(barcode) }
@@ -70,7 +91,7 @@ export function AccessPage() {
         <header className="access-heading"><span className="access-heading-icon"><ShieldCheck size={22} aria-hidden="true" /></span><div><p>Recepción</p><h1>Control de acceso</h1><span>Verifica una membresía con el lector de credenciales.</span></div></header>
         <form onSubmit={onSubmit} className="scanner-form">
           <label htmlFor="barcode-input">Escanear credencial</label>
-          <input id="barcode-input" ref={inputRef} autoFocus value={barcode} onChange={(e) => setBarcode(e.target.value)}
+          <input id="barcode-input" ref={inputRef} autoFocus value={barcode} onChange={(e) => captureBarcode(e.target.value)}
             onKeyDown={onKeyDown} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
             placeholder="Coloca el cursor y escanea el código" disabled={pending} />
           <button className="access-submit" disabled={pending || !barcode.trim()}><ScanLine size={17} aria-hidden="true" />{pending ? 'Validando...' : 'Registrar acceso'}</button>
@@ -79,12 +100,16 @@ export function AccessPage() {
           <span className="access-result-icon" aria-hidden="true">{code === 'granted' ? <BadgeCheck size={25} /> : code === 'idle' ? <ScanLine size={25} /> : <CircleAlert size={25} />}</span>
           <div className="access-result-content">
             <span className="access-result-eyebrow">{pending ? 'Validación en curso' : 'Resultado de validación'}</span>
-            <strong>{accessLabels[code] ?? 'ACCESO DENEGADO'}</strong>
+            <strong>{pending ? 'VALIDANDO ACCESO...' : accessLabels[code] ?? 'ACCESO DENEGADO'}</strong>
             {memberName ? <h2>{memberName}</h2> : <p>{code === 'idle' ? 'Esperando lectura de credencial' : message}</p>}
             {memberName && result?.member?.public_code ? <p>Código de socio <b>{result.member.public_code}</b></p> : null}
             {result?.membership?.status ? <p>Membresía <b>{result.membership.status === 'active' ? 'Activa' : result.membership.status}</b></p> : null}
-            {result?.membership?.ends_at ? <p>Vigencia hasta <b>{result.membership.ends_at}</b></p> : null}
+            {result?.membership?.ends_at ? <p>Vigencia hasta <b>{formatCalendarDate(result.membership.ends_at)}</b></p> : null}
             {memberName ? <small>{message}</small> : null}
+            {!pending && result?.member?.id && ['membership_expired', 'membership_suspended', 'payment_required', 'member_inactive'].includes(code) ? <div className="access-payment-action">
+              <Link className="button-link" to={`/members/${result.member.id}/memberships`}>Pagar / renovar membresía</Link>
+              {code === 'member_inactive' || code === 'membership_suspended' ? <small>El pago no reactiva automáticamente un miembro o una membresía suspendida.</small> : null}
+            </div> : null}
           </div>
         </div>
       </section>

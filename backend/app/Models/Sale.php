@@ -16,7 +16,10 @@ class Sale extends Model
         'subtotal',
         'discount',
         'total',
+        'paid_amount',
+        'pending_amount',
         'payment_method',
+        'payment_status',
         'status',
         'sold_at',
     ];
@@ -25,6 +28,8 @@ class Sale extends Model
         'subtotal' => 'decimal:2',
         'discount' => 'decimal:2',
         'total' => 'decimal:2',
+        'paid_amount' => 'decimal:2',
+        'pending_amount' => 'decimal:2',
         'sold_at' => 'datetime',
     ];
 
@@ -36,5 +41,10 @@ class Sale extends Model
     public function items(): HasMany
     {
         return $this->hasMany(SaleItem::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(SalePayment::class);
     }
 }

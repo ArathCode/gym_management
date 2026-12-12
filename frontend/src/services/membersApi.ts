@@ -5,6 +5,8 @@ export const membersApi = {
   list: (params: { search?: string; status?: string; page?: number }) =>
     api.get<PageResponse<Member>>('/members', { params }).then((response) => response.data),
   get: (id: number) => api.get<{ data: Member }>(`/members/${id}`).then((response) => response.data.data),
+  lookupByBarcode: (barcode: string) =>
+    api.get<{ data: Member }>('/members/lookup', { params: { barcode } }).then((response) => response.data.data),
   create: (values: Record<string, unknown>) =>
     api.post<{ data: Member }>('/members', values).then((response) => response.data.data),
   update: (id: number, values: Record<string, unknown>) =>

@@ -8,6 +8,7 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\Visit;
+use App\Services\CashCutReport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -26,6 +27,8 @@ class ReportsController extends Controller
                 'summary' => [
                     'count' => (clone $query)->count(),
                     'total' => (clone $query)->sum('total'),
+                    'paid_total' => (clone $query)->sum('paid_amount'),
+                    'pending_total' => (clone $query)->sum('pending_amount'),
                 ],
                 'by_method' => (clone $query)
                     ->selectRaw('payment_method, COUNT(*) as count, SUM(total) as total')
@@ -115,6 +118,17 @@ class ReportsController extends Controller
                     ->orderBy('type')
                     ->get(),
             ],
+        ]);
+    }
+
+    public function cashCut(Request $request, CashCutReport $cashCutReport): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        return response()->json([
+            'data' => $cashCutReport->build($validated['date'] ?? null, $request->user()),
         ]);
     }
 

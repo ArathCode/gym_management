@@ -1,20 +1,23 @@
 import { startTransition, useEffect, useState } from 'react'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3, FileDown } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import { usePermissions } from '../../app/usePermissions'
 import { ErrorMessage, Loading, Page, Table } from '../../components/ui'
 import { commerceApi } from '../../services/commerceApi'
-import type { Report } from '../../types/api'
-import { formatMoney, getErrorMessage } from '../../utils/errors'
+import type { CashCutData, Report } from '../../types/api'
+import { formatCalendarDate, formatMoney, getErrorMessage } from '../../utils/errors'
+import { downloadCashCutPdf } from './services/cashCutPdf'
 
 type ReportType = 'sales' | 'payments' | 'attendance' | 'inventory'
 const titles: Record<ReportType, string> = {
   sales: 'Ventas', payments: 'Pagos', attendance: 'Asistencia', inventory: 'Inventario',
 }
 const fieldLabels: Record<string, string> = {
-  date: 'Fecha', count: 'Operaciones', total: 'Importe', payment_method: 'Método de pago',
-  type: 'Movimiento', quantity: 'Cantidad', nombre: 'Producto', sku: 'SKU',
+  date: 'Fecha', count: 'Operaciones', total: 'Importe', paid_total: 'Cobrado', pending_total: 'Saldo pendiente',
+  payment_method: 'Método de pago', type: 'Movimiento', quantity: 'Cantidad', nombre: 'Producto', sku: 'SKU',
   existencia: 'Existencia', mínimo: 'Stock mínimo', unidad: 'Unidad', fecha: 'Fecha', miembro: 'Miembro', estado: 'Estado',
 }
+const moneySummaryKeys = new Set(['total', 'paid_total', 'pending_total'])
 
 function ReportTable({ title, rows }: { title: string; rows?: Array<Record<string, number | string>> }) {
   if (!rows?.length) return null
@@ -46,16 +49,21 @@ function ReportBarChart({ title, rows, amountKey }: { title: string; rows?: Arra
 }
 
 export function ReportsPage() {
+  const { isAdmin } = usePermissions()
   const [searchParams] = useSearchParams()
   const [type, setType] = useState<ReportType>(() => {
     const requested = searchParams.get('type')
-    return requested && Object.hasOwn(titles, requested) ? requested as ReportType : 'sales'
+    return requested && Object.hasOwn(titles, requested) && (isAdmin || requested !== 'inventory') ? requested as ReportType : 'sales'
   })
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [report, setReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [cashCutDate, setCashCutDate] = useState('')
+  const [cashCutPending, setCashCutPending] = useState(false)
+  const [cashCutError, setCashCutError] = useState('')
+  const [lastCashCut, setLastCashCut] = useState<CashCutData | null>(null)
 
   useEffect(() => {
     startTransition(() => setLoading(true))
@@ -65,10 +73,57 @@ export function ReportsPage() {
       .finally(() => setLoading(false))
   }, [type, from, to])
 
+  const generateCashCut = async (date?: string) => {
+    if (cashCutPending) return
+    setCashCutPending(true)
+    setCashCutError('')
+    try {
+      const data = await commerceApi.cashCut(date || undefined)
+      await downloadCashCutPdf(data)
+      setLastCashCut(data)
+    } catch (cutError) {
+      setCashCutError(getErrorMessage(cutError, 'No se pudo generar el corte de caja en PDF.'))
+    } finally {
+      setCashCutPending(false)
+    }
+  }
+
   return (
-    <Page title="Reportes" description="Analiza la actividad registrada en un periodo.">
+    <Page
+      title="Reportes"
+      description="Analiza la actividad registrada en un periodo o descarga el corte de caja diario en PDF."
+      actions={
+        <div className="cash-cut-actions">
+          <input
+            aria-label="Fecha de corte de caja"
+            type="date"
+            value={cashCutDate}
+            onChange={(e) => setCashCutDate(e.target.value)}
+            title="Opcional: elige otra fecha o déjalo vacío para el corte de hoy"
+          />
+          <button
+            type="button"
+            className="cash-cut-button"
+            disabled={cashCutPending}
+            onClick={() => void generateCashCut(cashCutDate || undefined)}
+          >
+            <FileDown size={17} aria-hidden="true" />
+            {cashCutPending ? 'Generando PDF...' : cashCutDate ? 'Corte de caja (PDF)' : 'Corte de caja de hoy (PDF)'}
+          </button>
+        </div>
+      }
+    >
+      {cashCutError ? <ErrorMessage>{cashCutError}</ErrorMessage> : null}
+      {lastCashCut ? (
+        <div className="success-message" role="status">
+          PDF de corte de caja del {formatCalendarDate(lastCashCut.date)} descargado · Total en caja:{' '}
+          <strong>{formatMoney(lastCashCut.summary.cash_in_total)}</strong>{' '}
+          (Membresías: {formatMoney(lastCashCut.summary.memberships_total)} · POS cobrado: {formatMoney(lastCashCut.summary.pos_collected_total)}
+          {lastCashCut.include_costs ? ` · Costo productos: ${formatMoney(lastCashCut.summary.products_cost_total ?? '0.00')} · Utilidad POS: ${formatMoney(lastCashCut.summary.products_gross_profit ?? '0.00')}` : ''}).
+        </div>
+      ) : null}
       <div className="filters report-filters">
-        <label>Tipo<select value={type} onChange={(e) => setType(e.target.value as ReportType)}>{Object.entries(titles).map(([value, title]) => <option value={value} key={value}>{title}</option>)}</select></label>
+        <label>Tipo<select value={type} onChange={(e) => setType(e.target.value as ReportType)}>{Object.entries(titles).filter(([value]) => isAdmin || value !== 'inventory').map(([value, title]) => <option value={value} key={value}>{title}</option>)}</select></label>
         <label>Desde<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>Hasta<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       </div>
@@ -77,7 +132,7 @@ export function ReportsPage() {
           <section className="report-kpis" aria-label={`Resumen de ${titles[type]}`}>
             {Object.entries(report.summary).map(([key, value]) => <article className="report-kpi" key={key}>
               <span>{fieldLabels[key] ?? key.replaceAll('_', ' ')}</span>
-              <strong>{key === 'total' ? formatMoney(value) : Number(value).toLocaleString()}</strong>
+              <strong>{moneySummaryKeys.has(key) ? formatMoney(value) : Number(value).toLocaleString()}</strong>
             </article>)}
           </section>
           {report.by_day?.length || report.by_method?.length ? <div className="report-chart-grid">

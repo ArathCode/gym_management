@@ -1,9 +1,10 @@
 import { startTransition, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { usePermissions } from '../../app/usePermissions'
 import { ArrowUpRight, Boxes, Package, Pencil, Plus, Search, ShoppingCart } from 'lucide-react'
 import { EmptyState, ErrorMessage, FieldError, Loading, Page, Pagination, StatusBadge, Table } from '../../components/ui'
 import { commerceApi } from '../../services/commerceApi'
-import type { InventoryMovement, PageMeta, Product, Sale } from '../../types/api'
+import type { InventoryMovement, PageMeta, PaymentMethod, Product, Sale } from '../../types/api'
 import { formatDate, formatMoney, getErrorMessage, getFieldErrors } from '../../utils/errors'
 
 function stockLevel(product: Product): { status: string; label: string } {
@@ -135,7 +136,13 @@ export function ProductFormPage() {
         {id ? <p>Existencia actual: {form.stock} {form.inventory_unit}. Modifícala desde Inventario para conservar el historial.</p> :
           <label>Existencia inicial<input type="number" min="0" step="0.01" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></label>}
         <label>Stock mínimo<input type="number" min="0" step="0.01" value={form.minimum_stock} onChange={(e) => setForm({ ...form, minimum_stock: e.target.value })} /></label>
-        <label><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Activo</label>
+        <label className="product-active-field">
+          <span className="product-active-copy"><strong>Activo</strong><small id="product-active-description">{form.is_active ? 'Producto habilitado' : 'Producto desactivado'}</small></span>
+          <span className="product-active-toggle">
+            <input type="checkbox" aria-label="Activo" aria-describedby="product-active-description" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+            <span className="product-active-track" aria-hidden="true" />
+          </span>
+        </label>
         <button disabled={pending}>{pending ? 'Guardando...' : 'Guardar producto'}</button>
       </form>
     </Page>
@@ -311,6 +318,13 @@ export function InventoryPage() {
   )
 }
 
+const salePaymentStatusLabels: Record<string, string> = {
+  paid: 'Pagada',
+  partial: 'Parcial',
+  pending: 'Pendiente',
+  cancelled: 'Cancelado',
+}
+
 export function SalesPage() {
   const [sales, setSales] = useState<Sale[]>([])
   const [meta, setMeta] = useState<PageMeta>()
@@ -319,31 +333,45 @@ export function SalesPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [status, setStatus] = useState('')
+  const [paymentStatus, setPaymentStatus] = useState('')
   const [method, setMethod] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
     startTransition(() => setLoading(true))
-    commerceApi.sales({ search: search || undefined, from: from || undefined, to: to || undefined, status: status || undefined, payment_method: method || undefined, page })
+    commerceApi.sales({
+      search: search || undefined,
+      from: from || undefined,
+      to: to || undefined,
+      status: status || undefined,
+      payment_status: paymentStatus || undefined,
+      payment_method: method || undefined,
+      page,
+    })
       .then((result) => { setSales(result.data); setMeta(result.meta); setError('') })
       .catch((loadError: unknown) => setError(getErrorMessage(loadError, 'No se pudieron cargar las ventas.')))
       .finally(() => setLoading(false))
-  }, [from, method, page, search, status, to])
+  }, [from, method, page, paymentStatus, search, status, to])
 
   return (
     <Page title="Ventas" description="Consulta y audita las operaciones del punto de venta." actions={<Link className="button-link icon-button-link" to="/pos"><ShoppingCart size={17} aria-hidden="true" />Nueva venta</Link>}>
       <div className="filters sales-filters">
-        <label className="filter-search"><Search size={18} aria-hidden="true" /><input aria-label="Buscar venta" placeholder="Folio o miembro" value={search} onChange={(e) => { setPage(1); setSearch(e.target.value) }} /></label>
+        <label className="filter-search"><Search size={18} aria-hidden="true" /><input aria-label="Buscar venta" placeholder="Folio, miembro o credencial" value={search} onChange={(e) => { setPage(1); setSearch(e.target.value) }} /></label>
         <label>Desde<input type="date" value={from} onChange={(e) => { setPage(1); setFrom(e.target.value) }} /></label>
         <label>Hasta<input type="date" value={to} onChange={(e) => { setPage(1); setTo(e.target.value) }} /></label>
         <label>Estado<select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value) }}><option value="">Todos</option><option value="completed">Completada</option><option value="cancelled">Cancelada</option></select></label>
+        <label>Cobro<select value={paymentStatus} onChange={(e) => { setPage(1); setPaymentStatus(e.target.value) }}><option value="">Todos</option><option value="paid">Pagada</option><option value="partial">Parcial</option><option value="pending">Pendiente</option></select></label>
         <label>Método<select value={method} onChange={(e) => { setPage(1); setMethod(e.target.value) }}><option value="">Todos</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="transfer">Transferencia</option><option value="other">Otro</option></select></label>
       </div>
       {loading ? <Loading /> : error ? <ErrorMessage>{error}</ErrorMessage> : sales.length === 0 ? <EmptyState>No hay ventas.</EmptyState> : (
-        <Table><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Total</th><th>Método de pago</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <Table><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Cobro</th><th>Estado</th><th>Acciones</th></tr></thead>
           <tbody>{sales.map((sale) => <tr key={sale.id}>
-            <td><Link to={`/sales/${sale.id}`}>#{sale.id}</Link></td><td>{formatDate(sale.sold_at)}</td><td>{sale.member ? `${sale.member.first_name} ${sale.member.last_name}` : 'Venta general'}</td>
-            <td className="table-amount">{formatMoney(sale.total)}</td><td>{paymentLabels[sale.payment_method]}</td>
+            <td><Link to={`/sales/${sale.id}`}>#{sale.id}</Link></td><td>{formatDate(sale.sold_at)}</td>
+            <td>{sale.member ? <Link to={`/members/${sale.member.id}`}>{sale.member.first_name} {sale.member.last_name}</Link> : 'Venta general'}</td>
+            <td className="table-amount">{formatMoney(sale.total)}</td>
+            <td className="table-amount">{formatMoney(sale.paid_amount ?? sale.total)}</td>
+            <td className="table-amount">{formatMoney(sale.pending_amount ?? '0.00')}</td>
+            <td><StatusBadge status={sale.payment_status ?? 'paid'} label={salePaymentStatusLabels[sale.payment_status ?? 'paid'] ?? 'Pagada'} /></td>
             <td><StatusBadge status={sale.status} label={sale.status === 'completed' ? 'Completada' : 'Cancelada'} /></td>
             <td><Link className="table-action" to={`/sales/${sale.id}`} aria-label={`Ver venta ${sale.id}`}><ArrowUpRight size={16} aria-hidden="true" />Detalle</Link></td>
           </tr>)}</tbody>
@@ -355,36 +383,116 @@ export function SalesPage() {
 }
 
 export function SaleDetailPage() {
+  const { isAdmin } = usePermissions()
   const { id } = useParams()
   const [sale, setSale] = useState<Sale | null>(null)
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
+  const [payAmount, setPayAmount] = useState('')
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash')
+  const [payReference, setPayReference] = useState('')
+  const [payPending, setPayPending] = useState(false)
 
-  const load = useCallback(() => commerceApi.sale(Number(id)).then(setSale)
+  const load = useCallback(() => commerceApi.sale(Number(id)).then((loaded) => {
+    setSale(loaded)
+    setPayAmount(loaded.pending_amount && Number(loaded.pending_amount) > 0 ? loaded.pending_amount : '')
+    setError('')
+  })
     .catch((loadError: unknown) => setError(getErrorMessage(loadError, 'No se pudo cargar la venta.')))
     .finally(() => setLoading(false)), [id])
   useEffect(() => { void load() }, [load])
 
   const cancel = async () => {
     if (!window.confirm('¿Cancelar esta venta y devolver los productos al inventario?')) return
-    setPending(true); setError('')
-    try { setSale(await commerceApi.cancelSale(Number(id))) }
+    setPending(true); setError(''); setMessage('')
+    try {
+      const updated = await commerceApi.cancelSale(Number(id))
+      setSale(updated)
+      setPayAmount('')
+    }
     catch (cancelError) { setError(getErrorMessage(cancelError, 'No se pudo cancelar la venta.')) }
     finally { setPending(false) }
   }
 
+  const recordPayment = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!sale) return
+    setPayPending(true); setError(''); setMessage('')
+    try {
+      const result = await commerceApi.createSalePayment(sale.id, {
+        amount: payAmount,
+        payment_method: payMethod,
+        reference: payReference || null,
+      })
+      setSale(result.sale)
+      setPayAmount(result.sale.pending_amount && Number(result.sale.pending_amount) > 0 ? result.sale.pending_amount : '')
+      setPayReference('')
+      setMessage('Abono registrado correctamente.')
+    } catch (payError) {
+      setError(getErrorMessage(payError, 'No se pudo registrar el abono.'))
+    } finally {
+      setPayPending(false)
+    }
+  }
+
   if (loading) return <Page title="Venta"><Loading /></Page>
   if (!sale) return <Page title="Venta"><ErrorMessage>{error || 'Venta no encontrada.'}</ErrorMessage></Page>
+  const pendingBalance = Number(sale.pending_amount ?? 0)
+
   return (
-    <Page title={`Venta #${sale.id}`} description="Detalle de productos, cantidades e importes de la operación.">
+    <Page title={`Venta #${sale.id}`} description="Detalle de productos, cantidades, abonos y saldo pendiente.">
       {error ? <ErrorMessage>{error}</ErrorMessage> : null}
-      <section className="sale-summary surface-card"><div><span>Fecha</span><strong>{formatDate(sale.sold_at)}</strong></div><div><span>Estado</span><StatusBadge status={sale.status} label={sale.status === 'completed' ? 'Completada' : 'Cancelada'} /></div><div><span>Método</span><strong>{paymentLabels[sale.payment_method]}</strong></div><div><span>Cliente</span><strong>{sale.member ? `${sale.member.first_name} ${sale.member.last_name}` : 'Venta general'}</strong></div></section>
+      {message ? <div className="success-message" role="status">{message}</div> : null}
+      <section className="sale-summary surface-card">
+        <div><span>Fecha</span><strong>{formatDate(sale.sold_at)}</strong></div>
+        <div><span>Estado</span><StatusBadge status={sale.status} label={sale.status === 'completed' ? 'Completada' : 'Cancelada'} /></div>
+        <div><span>Cobro</span><StatusBadge status={sale.payment_status ?? 'paid'} label={salePaymentStatusLabels[sale.payment_status ?? 'paid'] ?? 'Pagada'} /></div>
+        <div><span>Método inicial</span><strong>{paymentLabels[sale.payment_method]}</strong></div>
+        <div><span>Cliente</span><strong>{sale.member ? <Link to={`/members/${sale.member.id}`}>{sale.member.first_name} {sale.member.last_name}</Link> : 'Venta general'}</strong></div>
+        <div><span>Total</span><strong>{formatMoney(sale.total)}</strong></div>
+        <div><span>Pagado</span><strong>{formatMoney(sale.paid_amount ?? sale.total)}</strong></div>
+        <div><span>Pendiente</span><strong>{formatMoney(sale.pending_amount ?? '0.00')}</strong></div>
+      </section>
       <Table><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Subtotal</th><th>Descuento stock</th></tr></thead>
         <tbody>{sale.items?.map((item) => <tr key={item.id}><td>{item.product?.name ?? item.product_id}</td><td>{item.quantity}</td><td>{formatMoney(item.unit_price)}</td><td>{formatMoney(item.subtotal)}</td><td>{item.inventory_quantity} {item.product?.inventory_unit}</td></tr>)}</tbody>
       </Table>
-      <p><strong>Total: {formatMoney(sale.total)}</strong></p>
-      {sale.status === 'completed' ? <button className="button-danger" disabled={pending} onClick={cancel}>{pending ? 'Cancelando...' : 'Cancelar venta'}</button> : <p>La venta está cancelada.</p>}
+      {sale.status === 'completed' && pendingBalance > 0 ? (
+        <section className="surface-card sale-payment-form">
+          <h2>Registrar abono</h2>
+          <form className="form-grid" onSubmit={recordPayment}>
+            <label>Monto<input type="number" step="0.01" min="0.01" max={sale.pending_amount} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} required /></label>
+            <label>Método<select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+              <option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="transfer">Transferencia</option><option value="other">Otro</option>
+            </select></label>
+            <label>Referencia<input value={payReference} onChange={(e) => setPayReference(e.target.value)} placeholder="Opcional" /></label>
+            <div className="button-row"><button disabled={payPending}>{payPending ? 'Registrando...' : 'Registrar abono'}</button></div>
+          </form>
+        </section>
+      ) : null}
+      <section className="surface-card pos-debt-section">
+        <h2>Pagos registrados</h2>
+        {!sale.payments || sale.payments.length === 0 ? <EmptyState>Aún no se han registrado abonos para esta venta.</EmptyState> : (
+          <Table>
+            <thead><tr><th>Fecha</th><th>Monto</th><th>Método</th><th>Estado</th><th>Referencia</th></tr></thead>
+            <tbody>
+              {sale.payments.map((payment) => (
+                <tr key={payment.id}>
+                  <td>{formatDate(payment.paid_at)}</td>
+                  <td className="table-amount">{formatMoney(payment.amount)}</td>
+                  <td>{paymentLabels[payment.payment_method]}</td>
+                  <td><StatusBadge status={payment.status} label={salePaymentStatusLabels[payment.status] ?? payment.status} /></td>
+                  <td>{payment.reference || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </section>
+      <div className="sale-detail-actions">
+        {sale.status === 'completed' ? isAdmin ? <button className="button-danger" disabled={pending} onClick={cancel}>{pending ? 'Cancelando...' : 'Cancelar venta'}</button> : null : <p>La venta está cancelada.</p>}
+      </div>
     </Page>
   )
 }

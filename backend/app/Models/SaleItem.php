@@ -15,6 +15,7 @@ class SaleItem extends Model
         'product_id',
         'quantity',
         'unit_price',
+        'unit_cost',
         'subtotal',
         'inventory_quantity',
     ];
@@ -22,6 +23,7 @@ class SaleItem extends Model
     protected $casts = [
         'quantity' => 'decimal:2',
         'unit_price' => 'decimal:2',
+        'unit_cost' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'inventory_quantity' => 'decimal:2',
     ];

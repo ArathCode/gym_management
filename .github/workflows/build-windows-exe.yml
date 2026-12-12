@@ -1,0 +1,72 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Installer (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup PHP 8.4 (Windows x64)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: curl, fileinfo, mbstring, openssl, pdo_sqlite, sqlite3, zip
+          tools: composer:v2
+
+      - name: Stage portable Windows PHP runtime
+        shell: pwsh
+        run: |
+          $phpExe = (Get-Command php).Source
+          $phpDir = Split-Path -Parent $phpExe
+          $target = Join-Path $PWD "desktop\stage\php-win"
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item -Path "$phpDir\*" -Destination $target -Recurse -Force
+          Copy-Item -Path "desktop\php-win.ini" -Destination (Join-Path $target "php.ini") -Force
+          # Verify bundled portable PHP starts and loads required extensions
+          & (Join-Path $target "php.exe") -c (Join-Path $target "php.ini") -v
+          $modules = & (Join-Path $target "php.exe") -c (Join-Path $target "php.ini") -m
+          foreach ($ext in @("pdo_sqlite", "sqlite3", "mbstring", "openssl", "fileinfo")) {
+            if (-not ($modules -contains $ext)) {
+              throw "Required PHP extension missing in bundled runtime: $ext"
+            }
+          }
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Prepare backend and frontend desktop bundle
+        working-directory: desktop
+        run: npm run prepare:bundle
+
+      - name: Build Windows NSIS installer (.exe)
+        working-directory: desktop
+        run: npm run build:win
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moicano-boxing-club-windows-x64
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.exe.blockmap
+          if-no-files-found: error

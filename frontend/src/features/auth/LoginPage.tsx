@@ -38,7 +38,7 @@ export function LoginPage() {
   return (
     <main className="login-page">
       <form className="form-card login-card" onSubmit={submit}>
-        <div className="login-brand"><span className="brand-mark" aria-hidden="true" /><span className="brand-wordmark"><strong>MOICANO</strong><small>BOXING CLUB</small></span></div>
+        <div className="login-brand login-image-brand"><img src={`${import.meta.env.BASE_URL}images/moicano-login-logo.png`} alt="Moicano Boxing Club" /><div className="login-brand-divider" aria-hidden="true"><span /><span /></div></div>
         <h1>Inicia sesión</h1>
         <p>Accede al panel de operación del gimnasio.</p>
         {notice ? <ErrorMessage>{notice}</ErrorMessage> : null}

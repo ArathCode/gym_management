@@ -5,7 +5,7 @@ import {
   Dumbbell,
   Ellipsis,
   House,
-  LogIn,
+  UserRound,
   LogOut,
   Package,
   QrCode,
@@ -35,10 +35,11 @@ const moreLinks = [
 
 export function AppLayout({ children }: { children?: ReactNode } = {}) {
   const { user, logout } = useAuth()
+  const visibleMoreLinks = [...moreLinks.filter(({ to }) => user?.role === 'admin' || !['/products', '/inventory'].includes(to)), ...(user?.role === 'admin' ? [{ to: '/users', label: 'Usuarios', Icon: UsersRound }] : [])]
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const moreMenuRef = useRef<HTMLDetailsElement>(null)
-  const moreIsActive = moreLinks.some(({ to }) => pathname === to || pathname.startsWith(`${to}/`))
+  const moreIsActive = visibleMoreLinks.some(({ to }) => pathname === to || pathname.startsWith(`${to}/`))
 
   useEffect(() => {
     const closeOnOutsideClick = (event: MouseEvent) => {
@@ -82,8 +83,7 @@ export function AppLayout({ children }: { children?: ReactNode } = {}) {
     <div className="app-shell">
       <header className="topbar">
         <NavLink className="brand" to="/" aria-label="Moicano Boxing Club, inicio">
-          <span className="brand-mark" aria-hidden="true" />
-          <span className="brand-wordmark"><strong>MOICANO</strong><small>BOXING CLUB</small></span>
+          <span className="navigation-logo"><img src={`${import.meta.env.BASE_URL}images/moicano-logo.png`} alt="Moicano Boxing Club" /></span>
         </NavLink>
         <nav className="main-nav" aria-label="Navegación principal">
           <div className="nav-pill">
@@ -100,7 +100,7 @@ export function AppLayout({ children }: { children?: ReactNode } = {}) {
                 <ChevronDown className="more-chevron" size={13} aria-hidden="true" />
               </summary>
               <div className="more-menu">
-                {moreLinks.map(({ to, label, Icon }) => (
+                {visibleMoreLinks.map(({ to, label, Icon }) => (
                   <NavLink key={to} to={to} onClick={() => {
                     if (moreMenuRef.current) moreMenuRef.current.open = false
                   }} className={({ isActive }) => isActive ? 'active' : undefined}>
@@ -115,7 +115,7 @@ export function AppLayout({ children }: { children?: ReactNode } = {}) {
           {user ? <>
             <span className="user-chip"><span className="user-avatar" aria-hidden="true">{user.name.charAt(0)}</span><span>{user.name}</span></span>
             <button className="button-secondary logout-button" onClick={handleLogout}><LogOut size={16} aria-hidden="true" /><span>Cerrar sesión</span></button>
-          </> : <NavLink className="button-link access-login-link" to="/login"><LogIn size={16} aria-hidden="true" /><span>Iniciar sesión</span></NavLink>}
+          </> : <NavLink className="button-link access-login-link" to="/login"><UserRound size={16} aria-hidden="true" /><span>Iniciar sesión</span></NavLink>}
         </div>
       </header>
       <main className="content">

@@ -4,13 +4,16 @@ import { ArrowUpRight, Pencil, Plus, Search, Tag } from 'lucide-react'
 import { EmptyState, ErrorMessage, FieldError, Loading, Page, Pagination, StatusBadge, Table } from '../../components/ui'
 import { membersApi } from '../../services/membersApi'
 import { commerceApi } from '../../services/commerceApi'
-import type { Member, Membership, MembershipPlan, PageMeta, Payment } from '../../types/api'
-import { formatDate, formatMoney, getErrorMessage, getFieldErrors } from '../../utils/errors'
+import type { Member, Membership, MembershipPlan, PageMeta, Payment, PaymentMethod, Sale, SalePayment } from '../../types/api'
+import { formatDate, formatCalendarDate, formatMoney, getErrorMessage, getFieldErrors } from '../../utils/errors'
+import { FormModal } from '../../components/FormModal'
+import { usePermissions } from '../../app/usePermissions'
 
 const paymentMethodLabels: Record<string, string> = { cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', other: 'Otro' }
 const paymentStatusLabels: Record<string, string> = { paid: 'Pagado', partial: 'Parcial', pending: 'Pendiente', cancelled: 'Cancelado' }
 
 export function MembershipPlansPage() {
+  const { isAdmin } = usePermissions()
   const [plans, setPlans] = useState<MembershipPlan[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -31,7 +34,7 @@ export function MembershipPlansPage() {
               {plan.description ? <p className="plan-description">{plan.description}</p> : null}
               <p className="plan-price">{formatMoney(plan.price)}</p>
               <p className="plan-duration">{plan.duration_days} días</p>
-              <Link className="plan-edit-link" to={`/membership-plans/${plan.id}/edit`}><Pencil size={16} aria-hidden="true" />Editar plan</Link>
+              {isAdmin ? <Link className="plan-edit-link" to={`/membership-plans/${plan.id}/edit`}><Pencil size={16} aria-hidden="true" />Editar plan</Link> : null}
             </article>
           ))}
         </div>
@@ -71,9 +74,10 @@ export function MembershipPlanFormPage() {
     } finally { setPending(false) }
   }
 
-  if (loading) return <Page title="Plan"><Loading /></Page>
+  const closeForm = () => navigate('/membership-plans')
+  if (loading) return <FormModal title="Editar plan" background={<MembershipPlansPage />} onClose={closeForm}><Loading /></FormModal>
   return (
-    <Page title={id ? 'Editar plan' : 'Nuevo plan'}>
+    <FormModal title={id ? 'Editar plan' : 'Nuevo plan'} background={<MembershipPlansPage />} onClose={closeForm} pending={pending}>
       {error ? <ErrorMessage>{error}</ErrorMessage> : null}
       <form className="form-card" onSubmit={submit}>
         <label>Nombre<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label><FieldError>{errors.name}</FieldError>
@@ -83,7 +87,7 @@ export function MembershipPlanFormPage() {
         <label><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Activo</label>
         <button disabled={pending}>{pending ? 'Guardando...' : 'Guardar plan'}</button>
       </form>
-    </Page>
+    </FormModal>
   )
 }
 
@@ -190,7 +194,7 @@ export function MemberMembershipsPage() {
         <Table><thead><tr><th>Plan</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Pagos</th></tr></thead>
           <tbody>{memberships.map((membership) => <tr key={membership.id}>
             <td>{membership.plan?.name ?? plans.find((plan) => plan.id === membership.membership_plan_id)?.name ?? membership.membership_plan_id}</td>
-            <td>{formatDate(membership.start_date)}</td><td>{formatDate(membership.end_date)}</td><td><StatusBadge status={membership.status} label={membership.status === 'active' ? 'Activa' : membership.status === 'expired' ? 'Vencida' : membership.status === 'suspended' ? 'Suspendida' : 'Cancelada'} /></td>
+            <td>{formatCalendarDate(membership.start_date)}</td><td>{formatCalendarDate(membership.end_date)}</td><td><StatusBadge status={membership.status} label={membership.status === 'active' ? 'Activa' : membership.status === 'expired' ? 'Vencida' : membership.status === 'suspended' ? 'Suspendida' : 'Cancelada'} /></td>
             <td>{formatMoney(membership.total_amount)}</td><td>{formatMoney(membership.paid_amount)}</td><td>{formatMoney(membership.pending_amount)}</td>
             <td><MembershipPayment membership={membership} onUpdated={() => void loadMemberships()} /></td>
           </tr>)}</tbody>
@@ -202,6 +206,7 @@ export function MemberMembershipsPage() {
 }
 
 export function PaymentsPage() {
+  const [tab, setTab] = useState<'memberships' | 'sales'>('memberships')
   const [payments, setPayments] = useState<Payment[]>([])
   const [meta, setMeta] = useState<PageMeta>()
   const [search, setSearch] = useState('')
@@ -213,37 +218,243 @@ export function PaymentsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  const [salePayments, setSalePayments] = useState<SalePayment[]>([])
+  const [salePaymentsMeta, setSalePaymentsMeta] = useState<PageMeta>()
+  const [salePaymentsPage, setSalePaymentsPage] = useState(1)
+  const [pendingSales, setPendingSales] = useState<Sale[]>([])
+  const [salesSearch, setSalesSearch] = useState('')
+  const [salesFrom, setSalesFrom] = useState('')
+  const [salesTo, setSalesTo] = useState('')
+  const [salesStatus, setSalesStatus] = useState('')
+  const [salesMethod, setSalesMethod] = useState('')
+  const [salesLoading, setSalesLoading] = useState(false)
+  const [salesError, setSalesError] = useState('')
+  const [salesRefresh, setSalesRefresh] = useState(0)
+
+  const [payingSale, setPayingSale] = useState<Sale | null>(null)
+  const [payAmount, setPayAmount] = useState('')
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash')
+  const [payReference, setPayReference] = useState('')
+  const [payPending, setPayPending] = useState(false)
+  const [payError, setPayError] = useState('')
+  const [payMessage, setPayMessage] = useState('')
+
   useEffect(() => {
+    if (tab !== 'memberships') return
     startTransition(() => setLoading(true))
     commerceApi.payments({ search: search || undefined, from: from || undefined, to: to || undefined, status: status || undefined, payment_method: method || undefined, page })
       .then((result) => { setPayments(result.data); setMeta(result.meta); setError('') })
       .catch((loadError: unknown) => setError(getErrorMessage(loadError, 'No se pudieron cargar los pagos.')))
       .finally(() => setLoading(false))
-  }, [from, method, page, search, status, to])
+  }, [from, method, page, search, status, tab, to])
+
+  useEffect(() => {
+    if (tab !== 'sales') return
+    startTransition(() => setSalesLoading(true))
+    Promise.all([
+      commerceApi.sales({ search: salesSearch || undefined, has_balance: 1, per_page: 50 }),
+      commerceApi.salePayments({
+        search: salesSearch || undefined,
+        from: salesFrom || undefined,
+        to: salesTo || undefined,
+        status: salesStatus || undefined,
+        payment_method: salesMethod || undefined,
+        page: salePaymentsPage,
+      }),
+    ])
+      .then(([openSalesResult, salePaymentsResult]) => {
+        setPendingSales(openSalesResult.data)
+        setSalePayments(salePaymentsResult.data)
+        setSalePaymentsMeta(salePaymentsResult.meta)
+        setSalesError('')
+      })
+      .catch((loadError: unknown) => setSalesError(getErrorMessage(loadError, 'No se pudieron cargar los pagos de ventas.')))
+      .finally(() => setSalesLoading(false))
+  }, [salePaymentsPage, salesFrom, salesMethod, salesRefresh, salesSearch, salesStatus, salesTo, tab])
+
+  const openPayModal = (sale: Sale) => {
+    setPayingSale(sale)
+    setPayAmount(sale.pending_amount ?? '')
+    setPayMethod('cash')
+    setPayReference('')
+    setPayError('')
+  }
+
+  const submitSalePayment = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!payingSale) return
+    setPayPending(true); setPayError(''); setPayMessage('')
+    try {
+      await commerceApi.createSalePayment(payingSale.id, {
+        amount: payAmount,
+        payment_method: payMethod,
+        reference: payReference || null,
+      })
+      setPayMessage(`Abono registrado para la venta #${payingSale.id}.`)
+      setPayingSale(null)
+      setSalesRefresh((count) => count + 1)
+    } catch (submitError) {
+      setPayError(getErrorMessage(submitError, 'No se pudo registrar el abono.'))
+    } finally {
+      setPayPending(false)
+    }
+  }
 
   return (
-    <Page title="Pagos" description="Consulta movimientos y saldos registrados por membresía." actions={<Link className="button-link icon-button-link" to="/members"><Plus size={17} aria-hidden="true" />Nuevo pago</Link>}>
-      <div className="filters payment-filters">
-        <label className="filter-search"><Search size={18} aria-hidden="true" /><input aria-label="Buscar socio" placeholder="Buscar socio o código" value={search} onChange={(e) => { setPage(1); setSearch(e.target.value) }} /></label>
-        <label>Desde<input type="date" value={from} onChange={(e) => { setPage(1); setFrom(e.target.value) }} /></label>
-        <label>Hasta<input type="date" value={to} onChange={(e) => { setPage(1); setTo(e.target.value) }} /></label>
-        <label>Estado<select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value) }}><option value="">Todos</option><option value="paid">Pagado</option><option value="partial">Parcial</option><option value="pending">Pendiente</option><option value="cancelled">Cancelado</option></select></label>
-        <label>Método<select value={method} onChange={(e) => { setPage(1); setMethod(e.target.value) }}><option value="">Todos</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="transfer">Transferencia</option><option value="other">Otro</option></select></label>
+    <Page
+      title="Pagos"
+      description="Consulta movimientos y saldos de membresías y de ventas en punto de venta por separado."
+      actions={<Link className="button-link icon-button-link" to={tab === 'memberships' ? '/members' : '/pos'}><Plus size={17} aria-hidden="true" />{tab === 'memberships' ? 'Nuevo pago' : 'Nueva venta'}</Link>}
+    >
+      <div className="payments-tabs" role="tablist" aria-label="Tipo de pagos">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'memberships'}
+          className={tab === 'memberships' ? 'payments-tab is-active' : 'payments-tab'}
+          onClick={() => setTab('memberships')}
+        >
+          Membresías
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'sales'}
+          className={tab === 'sales' ? 'payments-tab is-active' : 'payments-tab'}
+          onClick={() => setTab('sales')}
+        >
+          Ventas POS y adeudos
+        </button>
       </div>
-      {loading ? <Loading /> : error ? <ErrorMessage>{error}</ErrorMessage> : payments.length === 0 ? <EmptyState>No hay pagos en este periodo.</EmptyState> : (
-        <Table><thead><tr><th>Fecha</th><th>Miembro</th><th>Membresía</th><th>Monto</th><th>Método</th><th>Estado</th><th>Referencia</th><th>Acciones</th></tr></thead>
-          <tbody>{payments.map((payment) => <tr key={payment.id}>
-            <td>{formatDate(payment.paid_at)}</td><td>{payment.member ? <Link to={`/members/${payment.member.id}`}>{payment.member.first_name} {payment.member.last_name}</Link> : payment.member_id}</td>
-            <td>{payment.membership_id ? `#${payment.membership_id}` : '—'}</td>
-            <td className="table-amount">{formatMoney(payment.amount)}</td>
-            <td>{paymentMethodLabels[payment.payment_method]}</td>
-            <td><StatusBadge status={payment.status} label={paymentStatusLabels[payment.status] ?? payment.status} /></td>
-            <td>{payment.reference || '—'}</td>
-            <td>{payment.member ? <Link className="table-action" to={`/members/${payment.member.id}/memberships`} aria-label={`Ver membresías de ${payment.member.first_name} ${payment.member.last_name}`}><ArrowUpRight size={16} aria-hidden="true" />Ver</Link> : '—'}</td>
-          </tr>)}</tbody>
-        </Table>
+
+      {tab === 'memberships' ? (
+        <>
+          <div className="filters payment-filters">
+            <label className="filter-search"><Search size={18} aria-hidden="true" /><input aria-label="Buscar socio" placeholder="Buscar socio o código" value={search} onChange={(e) => { setPage(1); setSearch(e.target.value) }} /></label>
+            <label>Desde<input type="date" value={from} onChange={(e) => { setPage(1); setFrom(e.target.value) }} /></label>
+            <label>Hasta<input type="date" value={to} onChange={(e) => { setPage(1); setTo(e.target.value) }} /></label>
+            <label>Estado<select value={status} onChange={(e) => { setPage(1); setStatus(e.target.value) }}><option value="">Todos</option><option value="paid">Pagado</option><option value="partial">Parcial</option><option value="pending">Pendiente</option><option value="cancelled">Cancelado</option></select></label>
+            <label>Método<select value={method} onChange={(e) => { setPage(1); setMethod(e.target.value) }}><option value="">Todos</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="transfer">Transferencia</option><option value="other">Otro</option></select></label>
+          </div>
+          {loading ? <Loading /> : error ? <ErrorMessage>{error}</ErrorMessage> : payments.length === 0 ? <EmptyState>No hay pagos en este periodo.</EmptyState> : (
+            <Table><thead><tr><th>Fecha</th><th>Miembro</th><th>Membresía</th><th>Monto</th><th>Método</th><th>Estado</th><th>Referencia</th><th>Acciones</th></tr></thead>
+              <tbody>{payments.map((payment) => <tr key={payment.id}>
+                <td>{formatDate(payment.paid_at)}</td><td>{payment.member ? <Link to={`/members/${payment.member.id}`}>{payment.member.first_name} {payment.member.last_name}</Link> : payment.member_id}</td>
+                <td>{payment.membership_id ? `#${payment.membership_id}` : '—'}</td>
+                <td className="table-amount">{formatMoney(payment.amount)}</td>
+                <td>{paymentMethodLabels[payment.payment_method]}</td>
+                <td><StatusBadge status={payment.status} label={paymentStatusLabels[payment.status] ?? payment.status} /></td>
+                <td>{payment.reference || '—'}</td>
+                <td>{payment.member ? <Link className="table-action" to={`/members/${payment.member.id}/memberships`} aria-label={`Ver membresías de ${payment.member.first_name} ${payment.member.last_name}`}><ArrowUpRight size={16} aria-hidden="true" />Ver</Link> : '—'}</td>
+              </tr>)}</tbody>
+            </Table>
+          )}
+          <Pagination meta={meta} onChange={setPage} />
+        </>
+      ) : (
+        <>
+          {payMessage ? <div className="success-message" role="status">{payMessage}</div> : null}
+          <div className="filters payment-filters">
+            <label className="filter-search"><Search size={18} aria-hidden="true" /><input aria-label="Buscar socio, credencial o folio" placeholder="Socio, credencial o folio" value={salesSearch} onChange={(e) => { setSalePaymentsPage(1); setSalesSearch(e.target.value) }} /></label>
+            <label>Desde<input type="date" value={salesFrom} onChange={(e) => { setSalePaymentsPage(1); setSalesFrom(e.target.value) }} /></label>
+            <label>Hasta<input type="date" value={salesTo} onChange={(e) => { setSalePaymentsPage(1); setSalesTo(e.target.value) }} /></label>
+            <label>Estado<select value={salesStatus} onChange={(e) => { setSalePaymentsPage(1); setSalesStatus(e.target.value) }}><option value="">Todos</option><option value="paid">Pagado</option><option value="partial">Parcial</option><option value="cancelled">Cancelado</option></select></label>
+            <label>Método<select value={salesMethod} onChange={(e) => { setSalePaymentsPage(1); setSalesMethod(e.target.value) }}><option value="">Todos</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="transfer">Transferencia</option><option value="other">Otro</option></select></label>
+          </div>
+          {salesLoading ? <Loading /> : salesError ? <ErrorMessage>{salesError}</ErrorMessage> : (
+            <>
+              <section className="surface-card pos-debt-section">
+                <div className="pos-section-heading">
+                  <div><h2>Ventas con saldo pendiente</h2><p>Registra abonos parciales o liquidaciones de compras en punto de venta.</p></div>
+                  <span>{pendingSales.length} con adeudo</span>
+                </div>
+                {pendingSales.length === 0 ? <EmptyState>No hay ventas con saldo pendiente.</EmptyState> : (
+                  <Table>
+                    <thead><tr><th>Folio</th><th>Fecha</th><th>Miembro</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Estado</th><th>Acciones</th></tr></thead>
+                    <tbody>
+                      {pendingSales.map((sale) => (
+                        <tr key={sale.id}>
+                          <td><Link to={`/sales/${sale.id}`}>#{sale.id}</Link></td>
+                          <td>{formatDate(sale.sold_at)}</td>
+                          <td>{sale.member ? <Link to={`/members/${sale.member.id}`}>{sale.member.first_name} {sale.member.last_name}</Link> : '—'}</td>
+                          <td className="table-amount">{formatMoney(sale.total)}</td>
+                          <td className="table-amount">{formatMoney(sale.paid_amount ?? '0.00')}</td>
+                          <td className="table-amount"><strong>{formatMoney(sale.pending_amount ?? '0.00')}</strong></td>
+                          <td><StatusBadge status={sale.payment_status ?? 'pending'} label={paymentStatusLabels[sale.payment_status ?? 'pending'] ?? 'Pendiente'} /></td>
+                          <td>
+                            <div className="button-row">
+                              <button type="button" className="button-compact" onClick={() => openPayModal(sale)}>Abonar</button>
+                              <Link className="table-action" to={`/sales/${sale.id}`}>Ver</Link>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                )}
+              </section>
+
+              <section className="surface-card pos-debt-section">
+                <div className="pos-section-heading">
+                  <div><h2>Historial de pagos de ventas (POS)</h2><p>Ingresos registrados por cobros y abonos de punto de venta.</p></div>
+                </div>
+                {salePayments.length === 0 ? <EmptyState>No hay pagos de ventas en este periodo.</EmptyState> : (
+                  <Table>
+                    <thead><tr><th>Fecha</th><th>Venta</th><th>Miembro</th><th>Monto</th><th>Método</th><th>Estado</th><th>Referencia</th></tr></thead>
+                    <tbody>
+                      {salePayments.map((payment) => (
+                        <tr key={payment.id}>
+                          <td>{formatDate(payment.paid_at)}</td>
+                          <td><Link to={`/sales/${payment.sale_id}`}>#{payment.sale_id}</Link></td>
+                          <td>{payment.member ? <Link to={`/members/${payment.member.id}`}>{payment.member.first_name} {payment.member.last_name}</Link> : 'Venta general'}</td>
+                          <td className="table-amount">{formatMoney(payment.amount)}</td>
+                          <td>{paymentMethodLabels[payment.payment_method]}</td>
+                          <td><StatusBadge status={payment.status} label={paymentStatusLabels[payment.status] ?? payment.status} /></td>
+                          <td>{payment.reference || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                )}
+                <Pagination meta={salePaymentsMeta} onChange={setSalePaymentsPage} />
+              </section>
+            </>
+          )}
+          {payingSale ? (
+            <FormModal
+              title={`Registrar abono · Venta #${payingSale.id}`}
+              background={null}
+              pending={payPending}
+              onClose={() => setPayingSale(null)}
+            >
+              <p>Saldo pendiente: <strong>{formatMoney(payingSale.pending_amount ?? '0.00')}</strong>{payingSale.member ? ` · ${payingSale.member.first_name} ${payingSale.member.last_name}` : ''}</p>
+              <form className="form-grid" onSubmit={submitSalePayment}>
+                {payError ? <ErrorMessage>{payError}</ErrorMessage> : null}
+                <label>
+                  Monto a abonar
+                  <input type="number" step="0.01" min="0.01" max={payingSale.pending_amount ?? undefined} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} required />
+                </label>
+                <label>
+                  Método de pago
+                  <select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                    <option value="cash">Efectivo</option>
+                    <option value="card">Tarjeta</option>
+                    <option value="transfer">Transferencia</option>
+                    <option value="other">Otro</option>
+                  </select>
+                </label>
+                <label className="full-width">
+                  Referencia (opcional)
+                  <input value={payReference} onChange={(e) => setPayReference(e.target.value)} placeholder="Folio o nota" />
+                </label>
+                <div className="button-row full-width">
+                  <button disabled={payPending}>{payPending ? 'Guardando...' : 'Confirmar abono'}</button>
+                </div>
+              </form>
+            </FormModal>
+          ) : null}
+        </>
       )}
-      <Pagination meta={meta} onChange={setPage} />
     </Page>
   )
 }

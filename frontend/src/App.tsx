@@ -17,6 +17,13 @@ import { PosPage } from './features/sales/PosPage'
 import { AppLayout } from './layouts/AppLayout'
 import { Loading } from './components/ui'
 import './App.css'
+import { usePermissions } from './app/usePermissions'
+import { UsersPage } from './features/users/UsersPage'
+
+function RequireAdmin() {
+  const { isAdmin } = usePermissions()
+  return isAdmin ? <Outlet /> : <Navigate to="/" replace />
+}
 
 function RequireAuth() {
   const { user, loading } = useAuth()
@@ -42,13 +49,16 @@ function ApplicationRoutes() {
           <Route path="members/:id/memberships" element={<MemberMembershipsPage />} />
           <Route path="membership-plans" element={<MembershipPlansPage />} />
           <Route path="membership-plans/new" element={<MembershipPlanFormPage />} />
-          <Route path="membership-plans/:id/edit" element={<MembershipPlanFormPage />} />
           <Route path="payments" element={<PaymentsPage />} />
+          <Route element={<RequireAdmin />}>
+          <Route path="membership-plans/:id/edit" element={<MembershipPlanFormPage />} />
+          <Route path="users" element={<UsersPage />} />
           <Route path="products" element={<ProductsPage />} />
           <Route path="products/new" element={<ProductFormPage />} />
           <Route path="products/:id" element={<ProductDetailPage />} />
           <Route path="products/:id/edit" element={<ProductFormPage />} />
           <Route path="inventory" element={<InventoryPage />} />
+          </Route>
           <Route path="pos" element={<PosPage />} />
           <Route path="sales" element={<SalesPage />} />
           <Route path="sales/:id" element={<SaleDetailPage />} />
@@ -61,7 +71,7 @@ function ApplicationRoutes() {
 }
 
 function App() {
-  return <BrowserRouter><AuthProvider><ApplicationRoutes /></AuthProvider></BrowserRouter>
+  return <BrowserRouter basename={import.meta.env.BASE_URL}><AuthProvider><ApplicationRoutes /></AuthProvider></BrowserRouter>
 }
 
 export default App

@@ -1,13 +1,15 @@
 import { startTransition, useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useRef } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { CreditCard, Eye, Mail, Pencil, Phone, Plus, Search } from 'lucide-react'
+import { CreditCard, Eye, Mail, Pencil, Phone, Plus, Search, ShieldAlert } from 'lucide-react'
 import JsBarcode from 'jsbarcode'
 import { ErrorMessage, FieldError, Loading, EmptyState, Page, Pagination } from '../../components/ui'
+import { commerceApi } from '../../services/commerceApi'
 import { membersApi } from '../../services/membersApi'
-import type { Member, PageMeta } from '../../types/api'
-import { formatDate, getErrorMessage, getFieldErrors } from '../../utils/errors'
+import type { Member, PageMeta, Sale } from '../../types/api'
+import { formatDate, formatMoney, getErrorMessage, getFieldErrors } from '../../utils/errors'
 import { createCredentialImage } from './services/credentialImage'
+import { FormModal } from '../../components/FormModal'
 
 export function MembersPage() {
   const [members, setMembers] = useState<Member[]>([])
@@ -53,8 +55,8 @@ export function MembersPage() {
                       <h2>{member.first_name} {member.last_name}</h2>
                       <span className="member-code">Código: {member.public_code}</span>
                     </div>
-                    <span className={`member-status-badge ${member.status === 'active' ? 'is-active' : 'is-inactive'}`}>
-                      <span aria-hidden="true" />{member.status === 'active' ? 'Activo' : 'Inactivo'}
+                    <span className={`member-status-badge ${member.has_membership === false || member.needs_renewal ? 'needs-renewal' : member.status === 'active' ? 'is-active' : 'is-inactive'}`}>
+                      <span aria-hidden="true" />{member.has_membership === false ? 'Sin membresía' : member.needs_renewal ? 'Falta renovar' : member.status === 'active' ? 'Activo' : 'Inactivo'}
                     </span>
                   </div>
                   <div className="member-contact">
@@ -111,9 +113,10 @@ export function MemberFormPage() {
     } finally { setPending(false) }
   }
 
-  if (loading) return <Page title="Miembro"><Loading /></Page>
+  const closeForm = () => navigate('/members')
+  if (loading) return <FormModal title="Editar miembro" background={<MembersPage />} onClose={closeForm}><Loading /></FormModal>
   return (
-    <Page title={id ? 'Editar miembro' : 'Nuevo miembro'}>
+    <FormModal title={id ? 'Editar miembro' : 'Nuevo miembro'} background={<MembersPage />} onClose={closeForm} pending={pending}>
       {message ? <ErrorMessage>{message}</ErrorMessage> : null}
       <form className="form-card" onSubmit={submit}>
         <label>Nombre<input required value={fields.first_name} onChange={(e) => setFields({ ...fields, first_name: e.target.value })} /></label><FieldError>{errors.first_name}</FieldError>
@@ -125,15 +128,18 @@ export function MemberFormPage() {
         {member ? <p>Código: {member.public_code} · Barcode: {member.barcode_value}</p> : null}
         <button disabled={pending}>{pending ? 'Guardando...' : 'Guardar miembro'}</button>
       </form>
-    </Page>
+    </FormModal>
   )
 }
 
 export function MemberDetailPage() {
   const { id } = useParams()
   const [member, setMember] = useState<Member | null>(null)
+  const [pendingSales, setPendingSales] = useState<Sale[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [regenerating, setRegenerating] = useState(false)
+  const confirmationRef = useRef<HTMLDialogElement>(null)
 
   const load = useCallback(() => membersApi.get(Number(id))
     .then(setMember)
@@ -142,9 +148,22 @@ export function MemberDetailPage() {
 
   useEffect(() => { void load() }, [load])
 
+  useEffect(() => {
+    const memberId = Number(id)
+    if (!memberId) return
+    commerceApi.sales({ member_id: memberId, has_balance: 1, per_page: 20 })
+      .then((result) => setPendingSales(result.data))
+      .catch(() => setPendingSales([]))
+  }, [id])
+
   const regenerate = async () => {
+    if (regenerating) return
+    confirmationRef.current?.close()
+    setRegenerating(true)
+    setError('')
     try { await membersApi.regenerateBarcode(Number(id)); await load() }
     catch (regenerateError) { setError(getErrorMessage(regenerateError, 'No se pudo regenerar el código.')) }
+    finally { setRegenerating(false) }
   }
 
   if (loading) return <Page title="Detalle de miembro"><Loading /></Page>
@@ -159,11 +178,34 @@ export function MemberDetailPage() {
         <dt>Estado</dt><dd>{member.status}</dd><dt>Registrado</dt><dd>{formatDate(member.registered_at)}</dd>
       </dl>
       <div className="button-row">
-        <button onClick={regenerate}>Regenerar barcode</button>
+        <button onClick={() => confirmationRef.current?.showModal()} disabled={regenerating}>{regenerating ? 'Regenerando...' : 'Regenerar barcode'}</button>
         <Link className="button-link" to={`/members/${member.id}/credential`}>Ver credencial</Link>
         <Link className="button-link" to={`/members/${member.id}/memberships`}>Ver membresías y pagos</Link>
       </div>
+      {pendingSales.length > 0 ? (
+        <section className="member-pos-debt">
+          <h3>Adeudos pendientes en punto de venta</h3>
+          <ul>
+            {pendingSales.map((sale) => (
+              <li key={sale.id}>
+                <span>Venta #{sale.id} · Pendiente <strong>{formatMoney(sale.pending_amount ?? '0.00')}</strong> de {formatMoney(sale.total)}</span>
+                <Link className="table-action" to={`/sales/${sale.id}`}>Registrar abono</Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </Page>
+    <dialog ref={confirmationRef} className="barcode-confirmation" aria-labelledby="barcode-confirmation-title" aria-describedby="barcode-confirmation-description">
+      <span className="barcode-confirmation-icon" aria-hidden="true"><ShieldAlert size={28} /></span>
+      <h2 id="barcode-confirmation-title">¿Cambiar el código de barras?</h2>
+      <p id="barcode-confirmation-description">Vas a generar un nuevo código para <strong>{member.first_name} {member.last_name}</strong>. La credencial anterior dejará de funcionar.</p>
+      <p className="barcode-confirmation-notice">Después del cambio, descarga y entrega una nueva credencial al miembro.</p>
+      <div className="barcode-confirmation-actions">
+        <button className="button-secondary" autoFocus onClick={() => confirmationRef.current?.close()}>Cancelar</button>
+        <button onClick={() => void regenerate()}>Cambiar código</button>
+      </div>
+    </dialog>
     </div>
   )
 }
@@ -228,7 +270,7 @@ export function MemberCredentialPage() {
       {error ? <ErrorMessage>{error}</ErrorMessage> : null}
       <p className="page-description">Imagen de 1011 × 638 px, proporción de credencial de 85.6 × 54 mm.</p>
       <article className="member-credential" aria-label={`Credencial de ${member.first_name} ${member.last_name}`}>
-        <img className="member-credential-template" src="/images/member-credential-template.png" alt="" />
+        <img className="member-credential-template" src={`${import.meta.env.BASE_URL}images/member-credential-template.png`} alt="" />
         <span className="credential-name">{member.first_name} {member.last_name}</span>
         <span className="credential-code">{member.barcode_value}</span>
         <div className="credential-barcode"><svg ref={barcodeRef} aria-label={`Código de barras ${member.barcode_value}`} role="img" /></div>

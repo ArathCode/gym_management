@@ -28,3 +28,9 @@ export function formatDate(value: string | null | undefined): string {
 export function formatMoney(value: string | number | null | undefined): string {
   return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(value ?? 0))
 }
+
+export function formatCalendarDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value)
+  return parts ? `${parts[3]}/${parts[2]}/${parts[1]}` : formatDate(value)
+}

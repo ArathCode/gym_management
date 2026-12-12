@@ -7,7 +7,7 @@ export const CREDENTIAL_HEIGHT = 638
 
 export async function createCredentialImage(member: Member): Promise<Blob> {
   const template = new Image()
-  template.src = '/images/member-credential-template.png'
+  template.src = `${import.meta.env.BASE_URL}images/member-credential-template.png`
   await template.decode()
   await document.fonts.ready
 

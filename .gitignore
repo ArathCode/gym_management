@@ -2,3 +2,11 @@
 node_modules/
 AGENTS.md
 DESIGN.md
+desktop/node_modules/
+desktop/stage/
+desktop/dist/
+desktop/build/icon.ico
+desktop/build/icon.png
+backend.zip
+frontend/dist.zip
+.DS_Store

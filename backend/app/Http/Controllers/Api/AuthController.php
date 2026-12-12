@@ -17,13 +17,13 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        if (! Auth::attempt($credentials)) {
+        if (! Auth::guard('web')->attempt([...$credentials, 'is_active' => true])) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
         }
 
-        $user = $request->user();
+        $user = Auth::guard('web')->user();
         $token = $user->createToken('api')->plainTextToken;
 
         return response()->json([

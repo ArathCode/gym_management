@@ -1,0 +1,78 @@
+{
+  "name": "moicano-gym-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Moicano Boxing Club - Aplicación de escritorio local (Electron + Laravel + SQLite)",
+  "type": "module",
+  "main": "main.mjs",
+  "author": "Moicano Boxing Club",
+  "scripts": {
+    "dev": "node scripts/build-frontend.mjs && electron .",
+    "icon": "node scripts/generate-icon.mjs",
+    "prepare:bundle": "node scripts/prepare-bundle.mjs",
+    "build:win": "electron-builder --win nsis --x64",
+    "build:win:portable": "electron-builder --win portable --x64",
+    "build:mac": "electron-builder --mac dmg"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "png-to-ico": "^2.1.8"
+  },
+  "build": {
+    "appId": "com.moicanoboxingclub.gym",
+    "productName": "Moicano Boxing Club",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "splash.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/backend",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "stage/php-win",
+          "to": "php-win"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Moicano Boxing Club",
+      "installerLanguages": [
+        "es_ES"
+      ],
+      "language": "1034"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.business",
+      "target": [
+        "dmg"
+      ]
+    }
+  }
+}
