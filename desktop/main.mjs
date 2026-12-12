@@ -35,15 +35,20 @@ function resolvePaths() {
     ? null
     : path.resolve(__dirname, '..', 'frontend', 'dist')
 
+  let phpDir = null
   let phpBin = process.env.PHP_BIN || 'php'
   let phpBaseArgs = []
 
   if (isPackaged && process.platform === 'win32') {
-    const phpDir = path.join(process.resourcesPath, 'php-win')
+    phpDir = path.join(process.resourcesPath, 'php-win')
     phpBin = path.join(phpDir, 'php.exe')
     const phpIni = path.join(phpDir, 'php.ini')
+    const phpExtDir = path.join(phpDir, 'ext')
     if (fs.existsSync(phpIni)) {
-      phpBaseArgs = ['-c', phpIni]
+      phpBaseArgs.push('-c', phpIni)
+    }
+    if (fs.existsSync(phpExtDir)) {
+      phpBaseArgs.push('-d', `extension_dir=${phpExtDir}`)
     }
   }
 
@@ -57,6 +62,7 @@ function resolvePaths() {
     logPath,
     backendDir,
     devSpaDir,
+    phpDir,
     phpBin,
     phpBaseArgs,
   }
@@ -132,8 +138,14 @@ function createDailyBackupIfNeeded(paths) {
 }
 
 function buildLaravelEnv(paths, appKey, port) {
+  const pathSep = process.platform === 'win32' ? ';' : ':'
+  const existingPath = process.env.PATH || process.env.Path || ''
+  const combinedPath = paths.phpDir ? `${paths.phpDir}${pathSep}${existingPath}` : existingPath
+
   const env = {
     ...process.env,
+    PATH: combinedPath,
+    ...(process.platform === 'win32' ? { Path: combinedPath } : {}),
     APP_NAME: 'Moicano Boxing Club',
     APP_ENV: 'production',
     APP_DEBUG: 'false',
@@ -187,14 +199,28 @@ function getFreePort() {
 
 async function runArtisan(paths, env, artisanArgs) {
   const args = [...paths.phpBaseArgs, path.join(paths.backendDir, 'artisan'), ...artisanArgs]
-  const { stdout, stderr } = await execFileAsync(paths.phpBin, args, {
-    cwd: paths.backendDir,
-    env,
-    windowsHide: true,
-    timeout: 60000,
-  })
-  if (stdout.trim()) appendBootLog(paths.logPath, `artisan ${artisanArgs.join(' ')}: ${stdout.trim()}`)
-  if (stderr.trim()) appendBootLog(paths.logPath, `artisan stderr: ${stderr.trim()}`)
+  try {
+    const { stdout, stderr } = await execFileAsync(paths.phpBin, args, {
+      cwd: paths.backendDir,
+      env,
+      windowsHide: true,
+      timeout: 60000,
+    })
+    if (stdout.trim()) appendBootLog(paths.logPath, `artisan ${artisanArgs.join(' ')}: ${stdout.trim()}`)
+    if (stderr.trim()) appendBootLog(paths.logPath, `artisan stderr: ${stderr.trim()}`)
+  } catch (error) {
+    const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : ''
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : ''
+    const code = error?.code ?? 'unknown'
+    appendBootLog(
+      paths.logPath,
+      `artisan ${artisanArgs.join(' ')} failed (code=${code})\nSTDOUT:\n${stdout || '(empty)'}\nSTDERR:\n${stderr || '(empty)'}`,
+    )
+    const detail = [stderr, stdout].filter(Boolean).join('\n').slice(0, 900)
+    throw new Error(
+      `Falló artisan ${artisanArgs.join(' ')} (código ${code}).${detail ? `\n\nDetalle:\n${detail}` : ''}`,
+    )
+  }
 }
 
 function startPhpServer(paths, env, port) {
@@ -294,8 +320,16 @@ async function createLiveSqliteBackup(paths, destinationPath) {
   const phpCode =
     '$pdo = new PDO("sqlite:" . $argv[1]); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $pdo->exec("VACUUM INTO " . $pdo->quote($argv[2]));'
   const args = [...paths.phpBaseArgs, '-r', phpCode, paths.dbPath, destinationPath]
+  const pathSep = process.platform === 'win32' ? ';' : ':'
+  const existingPath = process.env.PATH || process.env.Path || ''
+  const combinedPath = paths.phpDir ? `${paths.phpDir}${pathSep}${existingPath}` : existingPath
 
   await execFileAsync(paths.phpBin, args, {
+    env: {
+      ...process.env,
+      PATH: combinedPath,
+      ...(process.platform === 'win32' ? { Path: combinedPath } : {}),
+    },
     windowsHide: true,
     timeout: 30000,
   })

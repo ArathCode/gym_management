@@ -37,9 +37,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Copy-Item -Path "$phpDir\*" -Destination $target -Recurse -Force
           Copy-Item -Path "desktop\php-win.ini" -Destination (Join-Path $target "php.ini") -Force
-          # Verify bundled portable PHP starts and loads required extensions
-          & (Join-Path $target "php.exe") -c (Join-Path $target "php.ini") -v
-          $modules = & (Join-Path $target "php.exe") -c (Join-Path $target "php.ini") -m
+          # Bundle MSVC runtime DLLs so php.exe runs on clean Windows PCs without VC++ Redistributable
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $sysDll = Join-Path "$env:SystemRoot\System32" $dll
+            if (Test-Path $sysDll) {
+              Copy-Item -Path $sysDll -Destination (Join-Path $target $dll) -Force
+            }
+          }
+          # Verify bundled portable PHP starts and loads required extensions from an unrelated working directory
+          $extDir = Join-Path $target "ext"
+          $phpBin = Join-Path $target "php.exe"
+          $phpIni = Join-Path $target "php.ini"
+          & $phpBin -c $phpIni -d "extension_dir=$extDir" -v
+          $modules = & $phpBin -c $phpIni -d "extension_dir=$extDir" -m
           foreach ($ext in @("pdo_sqlite", "sqlite3", "mbstring", "openssl", "fileinfo")) {
             if (-not ($modules -contains $ext)) {
               throw "Required PHP extension missing in bundled runtime: $ext"
@@ -57,6 +67,48 @@ jobs:
       - name: Prepare backend and frontend desktop bundle
         working-directory: desktop
         run: npm run prepare:bundle
+
+      - name: Smoke-test bundled Windows PHP with Laravel migrations
+        shell: pwsh
+        run: |
+          $phpDir = Join-Path $PWD "desktop\stage\php-win"
+          $backendDir = Join-Path $PWD "desktop\stage\backend"
+          $tmpDir = Join-Path $env:TEMP ("moicano-ci-smoke-" + [guid]::NewGuid().ToString("N"))
+          $storageDir = Join-Path $tmpDir "storage"
+          $cacheDir = Join-Path $tmpDir "cache"
+          $dbPath = Join-Path $tmpDir "database.sqlite"
+          foreach ($dir in @($cacheDir, "$storageDir\framework\cache\data", "$storageDir\framework\sessions", "$storageDir\framework\views", "$storageDir\logs")) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          }
+          New-Item -ItemType File -Force -Path $dbPath | Out-Null
+
+          $env:PATH = "$phpDir;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:APP_ENV = "production"
+          $env:APP_DEBUG = "false"
+          $env:APP_KEY = "base64:" + [Convert]::ToBase64String((1..32 | ForEach-Object { [byte](Get-Random -Minimum 0 -Maximum 255) }))
+          $env:APP_STORAGE = $storageDir
+          $env:APP_SERVICES_CACHE = Join-Path $cacheDir "services.php"
+          $env:APP_PACKAGES_CACHE = Join-Path $cacheDir "packages.php"
+          $env:APP_CONFIG_CACHE = Join-Path $cacheDir "config.php"
+          $env:APP_ROUTES_CACHE = Join-Path $cacheDir "routes-v7.php"
+          $env:APP_EVENTS_CACHE = Join-Path $cacheDir "events.php"
+          $env:DB_CONNECTION = "sqlite"
+          $env:DB_DATABASE = $dbPath
+          $env:DB_FOREIGN_KEYS = "true"
+          $env:DB_BUSY_TIMEOUT = "5000"
+          $env:DB_JOURNAL_MODE = "WAL"
+          $env:DB_SYNCHRONOUS = "NORMAL"
+
+          Push-Location $backendDir
+          try {
+            & (Join-Path $phpDir "php.exe") -c (Join-Path $phpDir "php.ini") -d "extension_dir=$(Join-Path $phpDir 'ext')" artisan migrate --force
+            if ($LASTEXITCODE -ne 0) { throw "artisan migrate --force failed with exit code $LASTEXITCODE" }
+            & (Join-Path $phpDir "php.exe") -c (Join-Path $phpDir "php.ini") -d "extension_dir=$(Join-Path $phpDir 'ext')" artisan desktop:ensure-admin
+            if ($LASTEXITCODE -ne 0) { throw "artisan desktop:ensure-admin failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+            Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
+          }
 
       - name: Build Windows NSIS installer (.exe)
         working-directory: desktop
