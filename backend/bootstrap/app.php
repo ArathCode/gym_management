@@ -21,6 +21,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
         );
     })->create();
 
+foreach (range('A', 'Z') as $drive) {
+    $app->addAbsoluteCachePathPrefix($drive.':');
+    $app->addAbsoluteCachePathPrefix(strtolower($drive).':');
+}
+
 $storagePath = $_ENV['APP_STORAGE'] ?? $_SERVER['APP_STORAGE'] ?? getenv('APP_STORAGE');
 if (is_string($storagePath) && $storagePath !== '') {
     $app->useStoragePath($storagePath);

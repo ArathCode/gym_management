@@ -80,4 +80,28 @@ class DesktopBootstrapTest extends TestCase
             @rmdir($customStorage);
         }
     }
+
+    public function test_windows_drive_letter_cache_paths_are_treated_as_absolute(): void
+    {
+        $winPackages = 'C:\\Users\\Gym\\AppData\\Roaming\\Moicano\\data\\cache\\packages.php';
+        $winServices = 'd:\\GymData\\cache\\services.php';
+
+        $process = new Process(
+            [
+                PHP_BINARY,
+                '-r',
+                'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; echo json_encode(["packages" => $app->getCachedPackagesPath(), "services" => $app->getCachedServicesPath()]);',
+            ],
+            base_path(),
+            [
+                'APP_PACKAGES_CACHE' => $winPackages,
+                'APP_SERVICES_CACHE' => $winServices,
+            ],
+        );
+        $process->mustRun();
+
+        $paths = json_decode(trim($process->getOutput()), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($winPackages, $paths['packages']);
+        $this->assertSame($winServices, $paths['services']);
+    }
 }
